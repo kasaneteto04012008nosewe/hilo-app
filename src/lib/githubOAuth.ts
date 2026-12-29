@@ -382,6 +382,7 @@ export async function publishProjectToGithub(params: {
   actionsUrl: string;
   releasesUrl: string;
   filesUploaded: number;
+  updated: boolean;
 }> {
   const safeName =
     params.repoName
@@ -399,39 +400,68 @@ export async function publishProjectToGithub(params: {
     'X-GitHub-Api-Version': '2022-11-28',
   };
 
-  // 1. Create repository initialized with a root commit so Git Data API works immediately
-  const createResp = await fetch('https://api.github.com/user/repos', {
-    method: 'POST',
-    headers: ghHeaders,
-    body: JSON.stringify({
-      name: safeName,
-      description: 'Hilo — Chat con amigos, servidores, voz, video y bots',
-      private: params.isPrivate,
-      auto_init: true,
-    }),
-  });
-  const createData = (await createResp.json().catch(() => ({}))) as {
-    html_url?: string;
-    full_name?: string;
-    default_branch?: string;
-    message?: string;
-  };
-  if (!createResp.ok || !createData.full_name) {
-    throw new Error(
-      createData.message === 'Repository creation failed.'
-        ? `Ya existe un repositorio llamado "${safeName}" o el nombre no es válido.`
-        : createData.message || 'GitHub rechazó crear el repositorio.',
-    );
+  // 1. Reuse existing repository if the account already has one with the same name
+  let updated = false;
+  let fullName = '';
+  let branch = 'main';
+  let repoUrl = '';
+
+  const existingResp = await fetch(
+    `https://api.github.com/repos/${encodeURIComponent(params.login)}/${encodeURIComponent(safeName)}`,
+    { headers: ghHeaders },
+  );
+
+  if (existingResp.ok) {
+    const existingData = (await existingResp.json().catch(() => ({}))) as {
+      html_url?: string;
+      full_name?: string;
+      default_branch?: string;
+    };
+    if (existingData.full_name) {
+      updated = true;
+      fullName = existingData.full_name;
+      branch = existingData.default_branch || 'main';
+      repoUrl = existingData.html_url || `https://github.com/${fullName}`;
+    }
+  } else if (existingResp.status !== 404) {
+    const errData = (await existingResp.json().catch(() => ({}))) as { message?: string };
+    throw new Error(errData.message || 'No se pudo comprobar si el repositorio ya existe en GitHub.');
   }
 
-  const fullName = createData.full_name;
-  const branch = createData.default_branch || 'main';
-  const repoUrl = createData.html_url || `https://github.com/${fullName}`;
+  if (!updated) {
+    // Create repository initialized with a root commit so Git Data API works immediately
+    const createResp = await fetch('https://api.github.com/user/repos', {
+      method: 'POST',
+      headers: ghHeaders,
+      body: JSON.stringify({
+        name: safeName,
+        description: 'Hilo — Chat con amigos, servidores, voz, video y bots',
+        private: params.isPrivate,
+        auto_init: true,
+      }),
+    });
+    const createData = (await createResp.json().catch(() => ({}))) as {
+      html_url?: string;
+      full_name?: string;
+      default_branch?: string;
+      message?: string;
+    };
+    if (!createResp.ok || !createData.full_name) {
+      throw new Error(
+        createData.message === 'Repository creation failed.'
+          ? `Ya existe un repositorio llamado "${safeName}" o el nombre no es válido.`
+          : createData.message || 'GitHub rechazó crear el repositorio.',
+      );
+    }
+    fullName = createData.full_name;
+    branch = createData.default_branch || 'main';
+    repoUrl = createData.html_url || `https://github.com/${fullName}`;
+  }
 
-  // Brief retry waiting for GitHub auto_init commit to be ready
+  // Locate current branch head (retry briefly when newly created with auto_init)
   let baseCommitSha = '';
-  let baseTreeSha = '';
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  const maxAttempts = updated ? 2 : 5;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const refResp = await fetch(
       `https://api.github.com/repos/${fullName}/git/ref/heads/${encodeURIComponent(branch)}`,
       { headers: ghHeaders },
@@ -440,20 +470,16 @@ export async function publishProjectToGithub(params: {
       const refData = (await refResp.json()) as { object?: { sha?: string } };
       if (refData.object?.sha) {
         baseCommitSha = refData.object.sha;
-        const commitResp = await fetch(
-          `https://api.github.com/repos/${fullName}/git/commits/${baseCommitSha}`,
-          { headers: ghHeaders },
-        );
-        if (commitResp.ok) {
-          const commitData = (await commitResp.json()) as { tree?: { sha?: string } };
-          baseTreeSha = commitData.tree?.sha || '';
-          break;
-        }
+        break;
       }
+    } else if (updated && (refResp.status === 404 || refResp.status === 409)) {
+      // Existing repository is completely empty (no commits yet)
+      break;
     }
     await new Promise((r) => setTimeout(r, 600));
   }
-  if (!baseCommitSha) {
+
+  if (!baseCommitSha && !updated) {
     throw new Error('El repositorio se creó, pero GitHub tardó en inicializar la rama principal.');
   }
 
@@ -488,12 +514,11 @@ export async function publishProjectToGithub(params: {
     throw new Error('No se pudieron subir archivos al repositorio.');
   }
 
-  // 3. Create tree
+  // 3. Create tree (omit base_tree so removed/renamed files do not linger on updates)
   const treeResp = await fetch(`https://api.github.com/repos/${fullName}/git/trees`, {
     method: 'POST',
     headers: ghHeaders,
     body: JSON.stringify({
-      base_tree: baseTreeSha || undefined,
       tree: treeItems,
     }),
   });
@@ -502,14 +527,16 @@ export async function publishProjectToGithub(params: {
     throw new Error(treeData.message || 'No se pudo crear el árbol de archivos en GitHub.');
   }
 
-  // 4. Create commit
+  // 4. Create commit (preserving history when updating an existing branch)
   const newCommitResp = await fetch(`https://api.github.com/repos/${fullName}/git/commits`, {
     method: 'POST',
     headers: ghHeaders,
     body: JSON.stringify({
-      message: 'Publicar Hilo con compilación automática (Windows, macOS, Android e iOS)',
+      message: updated
+        ? 'Actualizar Hilo con compilación automática (Windows, macOS, Android e iOS)'
+        : 'Publicar Hilo con compilación automática (Windows, macOS, Android e iOS)',
       tree: treeData.sha,
-      parents: [baseCommitSha],
+      parents: baseCommitSha ? [baseCommitSha] : [],
     }),
   });
   const newCommitData = (await newCommitResp.json().catch(() => ({}))) as { sha?: string; message?: string };
@@ -517,16 +544,23 @@ export async function publishProjectToGithub(params: {
     throw new Error(newCommitData.message || 'No se pudo crear el commit en GitHub.');
   }
 
-  // 5. Advance branch ref
-  const patchRefResp = await fetch(
-    `https://api.github.com/repos/${fullName}/git/refs/heads/${encodeURIComponent(branch)}`,
-    {
-      method: 'PATCH',
-      headers: ghHeaders,
-      body: JSON.stringify({ sha: newCommitData.sha, force: true }),
-    },
-  );
-  if (!patchRefResp.ok) {
+  // 5. Update existing branch ref (or create it if the existing repo was empty)
+  const refResp = baseCommitSha
+    ? await fetch(
+        `https://api.github.com/repos/${fullName}/git/refs/heads/${encodeURIComponent(branch)}`,
+        {
+          method: 'PATCH',
+          headers: ghHeaders,
+          body: JSON.stringify({ sha: newCommitData.sha, force: true }),
+        },
+      )
+    : await fetch(`https://api.github.com/repos/${fullName}/git/refs`, {
+        method: 'POST',
+        headers: ghHeaders,
+        body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: newCommitData.sha }),
+      });
+
+  if (!refResp.ok) {
     throw new Error('No se pudo actualizar la rama principal del repositorio.');
   }
 
@@ -535,5 +569,6 @@ export async function publishProjectToGithub(params: {
     actionsUrl: `${repoUrl}/actions`,
     releasesUrl: `${repoUrl}/releases`,
     filesUploaded: treeItems.length,
+    updated,
   };
 }

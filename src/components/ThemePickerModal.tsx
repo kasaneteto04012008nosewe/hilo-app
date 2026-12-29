@@ -109,6 +109,7 @@ export function ThemePickerModal({
     actionsUrl: string;
     releasesUrl: string;
     filesUploaded: number;
+    updated?: boolean;
   } | null>(null);
   const [copiedCb, setCopiedCb] = useState(false);
 
@@ -403,6 +404,7 @@ export function ThemePickerModal({
         actionsUrl?: string;
         releasesUrl?: string;
         filesUploaded?: number;
+        updated?: boolean;
         error?: string;
       };
       if (resp.status === 401) {
@@ -416,6 +418,7 @@ export function ThemePickerModal({
         actionsUrl: data.actionsUrl || `${data.repoUrl}/actions`,
         releasesUrl: data.releasesUrl || `${data.repoUrl}/releases`,
         filesUploaded: data.filesUploaded ?? 0,
+        updated: Boolean(data.updated),
       });
     } catch (err) {
       setGhError(err instanceof Error ? err.message : 'No se pudo subir Hilo a GitHub.');
@@ -942,15 +945,15 @@ export function ThemePickerModal({
                     <Rocket className="h-4 w-4" />
                     <span>
                       {publishing
-                        ? 'Creando repositorio y subiendo archivos…'
-                        : 'Crear repositorio y subir Hilo'}
+                        ? 'Subiendo archivos a GitHub…'
+                        : 'Subir o actualizar repositorio en GitHub'}
                     </span>
                   </button>
 
                   {publishResult && (
                     <div className="space-y-2 rounded-xl border border-[#22C55E]/35 bg-[#22C55E]/10 p-3 text-xs text-[#DCFCE7]">
                       <p className="font-semibold">
-                        ✓ Subido ({publishResult.filesUploaded} archivos). La compilación ya empezó.
+                        ✓ {publishResult.updated ? 'Repositorio actualizado' : 'Repositorio creado'} ({publishResult.filesUploaded} archivos). La compilación ya empezó.
                       </p>
                       <div className="flex flex-wrap gap-2">
                         <a

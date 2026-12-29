@@ -27,11 +27,32 @@ export async function apiFetch<T = unknown>(
     }
   }
 
-  const response = await fetch(path, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
+  } catch (err) {
+    const isLocalBundle =
+      typeof window !== 'undefined' &&
+      (window.location.protocol === 'file:' ||
+        window.location.protocol === 'capacitor:' ||
+        window.location.protocol === 'ionic:');
+    if (isLocalBundle) {
+      throw new ApiError(
+        'Esta versión compilada no está conectada al servidor de Hilo. Vuelve a publicar y compilar desde Hilo o usa la versión web.',
+        0,
+      );
+    }
+    throw new ApiError(
+      err instanceof Error && err.message && err.message !== 'Failed to fetch'
+        ? err.message
+        : 'No se pudo conectar con el servidor de Hilo. Verifica tu conexión o espera unos segundos.',
+      0,
+    );
+  }
 
   const data = (await response.json().catch(() => ({}))) as {
     error?: string;

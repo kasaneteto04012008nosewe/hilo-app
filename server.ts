@@ -1354,7 +1354,7 @@ async function startServer() {
         isPrivate,
         rootDir: __dirname,
       });
-      res.status(201).json(result);
+      res.status(result.updated ? 200 : 201).json(result);
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'No se pudo subir Hilo a GitHub.',

@@ -172,6 +172,18 @@ export function AuthView({ config, onAuthenticated }: AuthViewProps) {
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         return;
       }
+      if (code === 'auth/unauthorized-domain') {
+        const originLabel =
+          window.location.protocol === 'file:'
+            ? 'la app local (file://)'
+            : window.location.hostname || window.location.origin;
+        setError(
+          window.location.protocol === 'file:'
+            ? 'Esta versión .exe se abrió en modo local sin dominio autorizado. Vuelve a compilar desde Hilo para que conecte al servidor o usa la versión web.'
+            : `Este dominio (${originLabel}) no está autorizado en Firebase. Agrégalo en Firebase Console → Authentication → Settings → Authorized domains.`,
+        );
+        return;
+      }
       setError(
         err instanceof Error
           ? err.message
