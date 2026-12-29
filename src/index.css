@@ -1,0 +1,333 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --hilo-rail: #eef0f4;
+  --hilo-sidebar: #f8f9fb;
+  --hilo-bg: #ffffff;
+  --hilo-panel: #f3f4f6;
+  --hilo-input: #ebedef;
+  --hilo-border: #e5e7eb;
+  --hilo-text: #111827;
+  --hilo-muted: #6b7280;
+  --hilo-accent: #0f766e;
+  --hilo-accent-soft: rgba(15, 118, 110, 0.12);
+  --hilo-hover: #e8eaed;
+  --hilo-gradient: linear-gradient(135deg, #f8f9fb 0%, #eef0f4 100%);
+}
+
+html.dark {
+  --hilo-rail: #1e1f22;
+  --hilo-sidebar: #2b2d31;
+  --hilo-bg: #313338;
+  --hilo-panel: #232428;
+  --hilo-input: #383a40;
+  --hilo-border: #1e1f22;
+  --hilo-text: #f2f3f5;
+  --hilo-muted: #949ba4;
+  --hilo-accent: #14b8a6;
+  --hilo-accent-soft: rgba(20, 184, 166, 0.18);
+  --hilo-hover: #35373c;
+  --hilo-gradient: linear-gradient(135deg, #1e1f22 0%, #313338 100%);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    background: var(--hilo-gradient);
+    color: var(--hilo-text);
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+/* Theme utility bindings for zero-paywall Color Themes */
+.hilo-rail {
+  background-color: var(--hilo-rail);
+  border-color: var(--hilo-border);
+}
+
+.hilo-sidebar {
+  background-color: var(--hilo-sidebar);
+  border-color: var(--hilo-border);
+}
+
+.hilo-main {
+  background: var(--hilo-gradient);
+  background-color: var(--hilo-bg);
+  color: var(--hilo-text);
+}
+
+.hilo-elevated {
+  background-color: var(--hilo-panel);
+  border-color: var(--hilo-border);
+}
+
+.hilo-accent-bg {
+  background-color: var(--hilo-accent);
+}
+
+.hilo-accent-text {
+  color: var(--hilo-accent);
+}
+
+.chat-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.chat-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.chat-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+
+.chat-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(148, 163, 184, 0.4);
+}
+
+@keyframes msgHighlight {
+  0% {
+    background-color: rgba(20, 184, 166, 0.34);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.msg-highlight {
+  animation: msgHighlight 1.8s ease-out;
+}
+
+/* Profile Decoration animations */
+@keyframes hiloFloat {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-7px) rotate(4deg);
+  }
+}
+
+@keyframes hiloSparkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+@keyframes hiloFall {
+  0% {
+    transform: translateY(-16px) translateX(0px) rotate(0deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(340px) translateX(28px) rotate(220deg);
+    opacity: 0;
+  }
+}
+
+@keyframes hiloSpinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes hiloPulseRing {
+  0%, 100% {
+    box-shadow: 0 0 0 2px var(--ring-c1, #ec4899), 0 0 14px var(--ring-c2, #a855f7);
+  }
+  50% {
+    box-shadow: 0 0 0 3px var(--ring-c2, #a855f7), 0 0 24px var(--ring-c1, #ec4899);
+  }
+}
+
+.decor-float {
+  animation: hiloFloat 3.4s ease-in-out infinite;
+}
+
+.decor-sparkle {
+  animation: hiloSparkle 2.1s ease-in-out infinite;
+}
+
+.decor-fall {
+  animation: hiloFall 6.2s linear infinite;
+}
+
+.decor-ring-pulse {
+  animation: hiloPulseRing 2.6s ease-in-out infinite;
+}
+
+.decor-ring-spin {
+  background: conic-gradient(from 0deg, #ff6b6b, #feca57, #48dbfb, #ff9ff3, #ff6b6b);
+  animation: hiloSpinSlow 4.5s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ============================================================================
+   Vencord / BetterDiscord Theme Compatibility & Authentic SkeuoCord Overhaul
+   ============================================================================ */
+
+html[data-vencord-theme="custom"] .vc-app-root,
+html[data-vencord-theme="skeuocord"] .vc-app-root {
+  background-image: var(--vc-bg-image, none);
+  background-size: cover;
+  background-position: center;
+}
+
+/* SkeuoCord authentic skeuomorphic gradients, bevels, gloss, shadows & square avatars */
+html[data-vencord-theme="skeuocord"] {
+  --vc-sc-header-top: var(--header_dark_top, rgb(58, 58, 58));
+  --vc-sc-header-bot: var(--header_dark_bottom, rgb(0, 0, 0));
+  --vc-sc-tool-top: var(--toolbar_dark_top, rgb(88, 88, 88));
+  --vc-sc-tool-bot: var(--toolbar_dark_bottom, rgb(29, 29, 29));
+  --vc-sc-cell-top: var(--cell_dark_top, hsl(220, 7.7%, 22.9%));
+  --vc-sc-cell-bot: var(--cell_dark_bottom, hsl(210, 3.4%, 11.4%));
+  --vc-sc-main-top: var(--mainbg_dark_top, hsl(210, 7.7%, 5.1%));
+  --vc-sc-main-bot: var(--mainbg_dark_bottom, hsl(216, 5.7%, 17.1%));
+  --vc-sc-list-top: var(--listbg_dark_top, hsl(240, 3.7%, 10.6%));
+  --vc-sc-list-bot: var(--listbg_dark_bottom, hsl(225, 8%, 19.6%));
+  --vc-sc-avatar-rad: var(--avatarradius, 3px);
+  --vc-sc-avatar-ring: var(--chatborder_dark, 0 0 0 2px rgba(230, 230, 230, 0.6), 0 0 4px 4px rgba(0, 0, 0, 0.5));
+  --vc-sc-text-shadow: var(--dark_shadows, 0px 0px 5px rgba(0, 0, 0, 0.6));
+  --vc-sc-btn-shadow: var(--button_shadows, 0px 0px 5px rgba(0, 0, 0, 0.5));
+}
+
+html[data-vencord-theme="skeuocord"] .vc-rail {
+  background: linear-gradient(180deg, var(--vc-sc-main-top) 0%, var(--vc-sc-main-bot) 100%) !important;
+  border-right: 1px solid rgba(0, 0, 0, 0.85) !important;
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+html[data-vencord-theme="skeuocord"] .vc-sidebar,
+html[data-vencord-theme="skeuocord"] .vc-members {
+  background: linear-gradient(180deg, var(--vc-sc-list-top) 0%, var(--vc-sc-list-bot) 100%) !important;
+  border-color: rgba(0, 0, 0, 0.8) !important;
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.07), inset -1px 0 0 rgba(255, 255, 255, 0.06);
+  text-shadow: var(--vc-sc-text-shadow);
+}
+
+html[data-vencord-theme="skeuocord"] .vc-main {
+  background:
+    var(--vc-bg-image, linear-gradient(180deg, var(--vc-sc-cell-top) 0%, var(--vc-sc-cell-bot) 100%)) !important;
+  text-shadow: var(--vc-sc-text-shadow);
+}
+
+html[data-vencord-theme="skeuocord"] .vc-header {
+  background: linear-gradient(180deg, var(--vc-sc-tool-top) 0%, var(--vc-sc-tool-bot) 100%) !important;
+  border-bottom: 1px solid #000 !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+    0 3px 10px rgba(0, 0, 0, 0.65);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+html[data-vencord-theme="skeuocord"] .vc-userbar {
+  background: linear-gradient(180deg, var(--vc-sc-header-top) 0%, var(--vc-sc-header-bot) 100%) !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    0 -2px 8px rgba(0, 0, 0, 0.55);
+}
+
+html[data-vencord-theme="skeuocord"] .vc-composer {
+  background: linear-gradient(180deg, rgba(16, 17, 20, 0.96) 0%, rgba(36, 38, 43, 0.96) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  border-top-color: rgba(0, 0, 0, 0.8) !important;
+  border-radius: 6px !important;
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.8),
+    0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+html[data-vencord-theme="skeuocord"] .vc-avatar {
+  border-radius: var(--vc-sc-avatar-rad) !important;
+  box-shadow: var(--vc-sc-avatar-ring);
+}
+
+html[data-vencord-theme="skeuocord"] .vc-avatar-wrap {
+  border-radius: var(--vc-sc-avatar-rad) !important;
+}
+
+html[data-vencord-theme="skeuocord"] .vc-header button,
+html[data-vencord-theme="skeuocord"] .vc-userbar button,
+html[data-vencord-theme="skeuocord"] .vc-composer button[type="submit"] {
+  border-radius: 4px !important;
+  border: 1px solid rgba(0, 0, 0, 0.65);
+  background: linear-gradient(180deg, rgba(120, 125, 134, 0.42) 0%, rgba(45, 48, 54, 0.72) 50%, rgba(28, 30, 34, 0.88) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    var(--vc-sc-btn-shadow);
+}
+
+html[data-vencord-theme="skeuocord"] .vc-composer button[type="submit"]:not(:disabled) {
+  background: linear-gradient(180deg, #6db6f5 0%, #3178bd 50%, #245a93 100%) !important;
+  border-color: #163a61 !important;
+  color: #fff !important;
+}
+
+html[data-vencord-theme="skeuocord"] .vc-header button:hover,
+html[data-vencord-theme="skeuocord"] .vc-userbar button:hover {
+  filter: brightness(1.18);
+}
+
+html[data-vencord-theme="skeuocord"] .vc-rail button {
+  border-radius: 8px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 6px rgba(0, 0, 0, 0.6);
+}
+
+html[data-vencord-theme="skeuocord"] .chat-scroll::-webkit-scrollbar {
+  width: 10px;
+}
+
+html[data-vencord-theme="skeuocord"] .chat-scroll::-webkit-scrollbar-track {
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.45), rgba(255, 255, 255, 0.04));
+  border-left: 1px solid rgba(0, 0, 0, 0.5);
+}
+
+html[data-vencord-theme="skeuocord"] .chat-scroll::-webkit-scrollbar-thumb {
+  background: linear-gradient(90deg, rgb(88, 88, 88), rgb(44, 44, 44));
+  border: 1px solid rgba(0, 0, 0, 0.7);
+  border-radius: 4px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+

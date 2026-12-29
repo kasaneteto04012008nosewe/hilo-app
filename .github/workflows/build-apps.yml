@@ -1,0 +1,132 @@
+name: Build Hilo Desktop & Mobile
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      VITE_BASE: "./"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --legacy-peer-deps
+      - run: npm run build
+      - run: npm install --no-save --legacy-peer-deps electron electron-builder
+      - run: npx electron-builder --win --config electron-builder.json --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hilo-Windows-exe
+          path: release/*.exe
+
+  build-macos:
+    runs-on: macos-latest
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      VITE_BASE: "./"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --legacy-peer-deps
+      - run: npm run build
+      - run: npm install --no-save --legacy-peer-deps electron electron-builder
+      - run: npx electron-builder --mac --config electron-builder.json --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hilo-macOS-dmg
+          path: release/*.dmg
+
+  build-android:
+    runs-on: ubuntu-latest
+    env:
+      VITE_BASE: "./"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm install --legacy-peer-deps
+      - run: npm run build
+      - run: npm install --no-save --legacy-peer-deps @capacitor/core@9 @capacitor/cli@9 @capacitor/android@9
+      - name: Initialize & sync Android project
+        run: |
+          if [ ! -d "android" ]; then npx cap add android; fi
+          npx cap sync android
+      - name: Build Android APK
+        run: chmod +x android/gradlew && cd android && ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hilo-Android-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+
+  build-ios:
+    runs-on: macos-latest
+    env:
+      VITE_BASE: "./"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --legacy-peer-deps
+      - run: npm run build
+      - run: npm install --no-save --legacy-peer-deps @capacitor/core@9 @capacitor/cli@9 @capacitor/ios@9
+      - name: Initialize & sync iOS project
+        run: |
+          if [ ! -d "ios" ]; then npx cap add ios; fi
+          npx cap sync ios
+      - name: Build iOS Simulator App
+        run: |
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Debug -sdk iphonesimulator -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO
+          else
+            xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO
+          fi
+      - name: Zip iOS app
+        run: cd ios/build/Build/Products/Debug-iphonesimulator && zip -r ../../../../../Hilo-iOS-simulator.zip App.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hilo-iOS
+          path: Hilo-iOS-simulator.zip
+
+  publish-release:
+    needs: [build-windows, build-macos, build-android, build-ios]
+    if: >-
+      always() &&
+      (needs.build-windows.result == 'success' ||
+       needs.build-macos.result == 'success' ||
+       needs.build-android.result == 'success' ||
+       needs.build-ios.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}
+          name: Hilo Build #${{ github.run_number }}
+          generate_release_notes: true
+          fail_on_unmatched_files: false
+          files: |
+            dist-artifacts/Hilo-Windows-exe/*.exe
+            dist-artifacts/Hilo-macOS-dmg/*.dmg
+            dist-artifacts/Hilo-Android-apk/*.apk
+            dist-artifacts/Hilo-iOS/*.zip
