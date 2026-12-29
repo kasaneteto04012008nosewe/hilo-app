@@ -13,40 +13,63 @@ jobs:
   build-windows:
     runs-on: windows-latest
     env:
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
       VITE_BASE: "./"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
       - run: npm install --legacy-peer-deps
       - run: npm run build
-      - run: npm install --no-save --legacy-peer-deps electron electron-builder
-      - run: npx electron-builder --win --config electron-builder.json --publish never
+      - name: Install Tauri CLI
+        run: npm install --no-save --legacy-peer-deps @tauri-apps/cli@2
+      - name: Generate Hilo native icons
+        run: npx @tauri-apps/cli@2 icon public/hilo-icon.png
+      - name: Build native Rust Windows app (.exe)
+        run: npx @tauri-apps/cli@2 build --bundles nsis
+      - name: Collect standalone portable Hilo.exe
+        shell: bash
+        run: |
+          mkdir -p out-win
+          cp src-tauri/target/release/bundle/nsis/*.exe out-win/ 2>/dev/null || true
+          if [ -f src-tauri/target/release/hilo.exe ]; then
+            cp src-tauri/target/release/hilo.exe out-win/Hilo-portable.exe
+          fi
+          ls -la out-win
       - uses: actions/upload-artifact@v4
         with:
           name: Hilo-Windows-exe
-          path: release/*.exe
+          path: out-win/*.exe
 
   build-macos:
     runs-on: macos-latest
     env:
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
       VITE_BASE: "./"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
       - run: npm install --legacy-peer-deps
       - run: npm run build
-      - run: npm install --no-save --legacy-peer-deps electron electron-builder
-      - run: npx electron-builder --mac --config electron-builder.json --publish never
+      - name: Install Tauri CLI
+        run: npm install --no-save --legacy-peer-deps @tauri-apps/cli@2
+      - name: Generate Hilo native icons
+        run: npx @tauri-apps/cli@2 icon public/hilo-icon.png
+      - name: Build native Rust macOS app (.dmg)
+        run: npx @tauri-apps/cli@2 build --bundles dmg
       - uses: actions/upload-artifact@v4
         with:
           name: Hilo-macOS-dmg
-          path: release/*.dmg
+          path: src-tauri/target/release/bundle/dmg/*.dmg
 
   build-android:
     runs-on: ubuntu-latest

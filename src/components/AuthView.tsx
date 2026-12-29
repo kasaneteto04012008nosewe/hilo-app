@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { ArrowLeft, ArrowRight, Eye, EyeOff, Mail, RefreshCw } from 'lucide-react';
-import { apiFetch, ApiError } from '../lib/api.ts';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, Mail, RefreshCw, Server } from 'lucide-react';
+import {
+  apiFetch,
+  ApiError,
+  getConfiguredServerUrl,
+  isNativeApp,
+  setConfiguredServerUrl,
+} from '../lib/api.ts';
 import { signInWithGooglePopup } from '../lib/firebase.ts';
 import type { AppConfig, UserProfile } from '../lib/types.ts';
 import { Avatar } from './Avatar.tsx';
@@ -92,6 +98,29 @@ export function AuthView({ config, onAuthenticated }: AuthViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const anyOAuthLoading = oauthProviderLoading !== null;
+
+  const nativeApp = isNativeApp();
+  const [serverPanelOpen, setServerPanelOpen] = useState(
+    nativeApp && !getConfiguredServerUrl(),
+  );
+  const [serverUrlInput, setServerUrlInput] = useState(() => getConfiguredServerUrl());
+
+  function handleSaveServerUrl(e: FormEvent) {
+    e.preventDefault();
+    const cleaned = serverUrlInput.trim().replace(/\/+$/, '');
+    if (cleaned && !/^https?:\/\//i.test(cleaned)) {
+      setError('La URL debe empezar con https:// o http://');
+      return;
+    }
+    setConfiguredServerUrl(cleaned);
+    setError(null);
+    setInfo(
+      cleaned
+        ? 'Servidor guardado. Ya puedes iniciar sesión.'
+        : 'URL de servidor borrada.',
+    );
+    setServerPanelOpen(false);
+  }
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -688,6 +717,56 @@ export function AuthView({ config, onAuthenticated }: AuthViewProps) {
                   <span className="text-xs text-[#9CA3AF]">o con correo</span>
                   <div className="h-px flex-1 bg-[#E5E7EB]" />
                 </div>
+
+                {nativeApp && (
+                  <div className="mb-4 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2 text-xs text-[#374151]">
+                        <Server className="h-3.5 w-3.5 shrink-0 text-[#0F766E]" />
+                        <span className="truncate font-medium">
+                          {getConfiguredServerUrl()
+                            ? `Servidor: ${getConfiguredServerUrl()}`
+                            : 'Sin servidor configurado'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setServerPanelOpen((prev) => !prev)}
+                        className="shrink-0 text-xs font-semibold text-[#0F766E] hover:text-[#115E59]"
+                      >
+                        {serverPanelOpen ? 'Cerrar' : 'Configurar servidor'}
+                      </button>
+                    </div>
+                    {serverPanelOpen && (
+                      <form onSubmit={handleSaveServerUrl} className="mt-2.5 space-y-2">
+                        <input
+                          type="url"
+                          value={serverUrlInput}
+                          onChange={(e) => setServerUrlInput(e.target.value)}
+                          placeholder="https://tu-servidor-publico-de-hilo.com"
+                          className="h-9 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20"
+                        />
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[11px] leading-snug text-[#6B7280]">
+                            Usa una URL pública de Hilo (sin login de Google de AI Studio).
+                          </p>
+                          <button
+                            type="submit"
+                            className="shrink-0 rounded-lg bg-[#0F766E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#115E59]"
+                          >
+                            Guardar
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )}
+
+                {info && (
+                  <div className="mb-4 rounded-xl border border-[#D1FAE5] bg-[#ECFDF5] px-3.5 py-2.5 text-sm text-[#047857]">
+                    {info}
+                  </div>
+                )}
 
                 {error && (
                   <div

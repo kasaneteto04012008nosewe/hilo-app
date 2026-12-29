@@ -784,6 +784,31 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
 
+  const NATIVE_APP_ORIGINS = new Set([
+    'tauri://localhost',
+    'https://tauri.localhost',
+    'http://tauri.localhost',
+    'capacitor://localhost',
+  ]);
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const origin = req.headers.origin;
+    if (origin && NATIVE_APP_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Requested-With, X-File-Name',
+      );
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
   // Raw binary upload route MUST be mounted before express.json()
   app.post(
     '/api/uploads',

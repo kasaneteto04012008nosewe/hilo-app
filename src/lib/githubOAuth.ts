@@ -349,7 +349,7 @@ function collectProjectFiles(rootDir: string, maxBytesPerFile = 900_000): Array<
       if (stat.size > maxBytesPerFile) continue;
 
       const raw = fs.readFileSync(fullPath);
-      const isText = /\.(ts|tsx|js|jsx|cjs|mjs|json|yml|yaml|css|html|md|svg|txt|example|gitignore)$/i.test(entry.name) || entry.name === '.gitignore' || entry.name === '.env.example';
+      const isText = /\.(ts|tsx|js|jsx|cjs|mjs|json|yml|yaml|css|html|md|svg|txt|rs|toml|example|gitignore)$/i.test(entry.name) || entry.name === '.gitignore' || entry.name === '.env.example';
       if (isText) {
         collected.push({
           path: relPath,

@@ -854,7 +854,7 @@ export function ThemePickerModal({
                 Subir Hilo con GitHub OAuth y compilar (.exe / macOS / Android / iOS)
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-[#B5BAC1]">
-                Conecta tu cuenta de GitHub aquí mismo: Hilo crea un repositorio nuevo, sube el código automáticamente y lanza la compilación para Windows, macOS, Android e iOS.
+                Conecta tu cuenta de GitHub aquí mismo: Hilo crea o actualiza el repositorio, sube el código automáticamente y lanza la compilación nativa para Windows, macOS, Android e iOS con el ícono oficial de Hilo.
               </p>
             </div>
 
@@ -865,7 +865,7 @@ export function ThemePickerModal({
                   <span>Windows (.exe) y macOS (.dmg)</span>
                 </div>
                 <p className="mt-1 text-[11px] text-[#949BA4]">
-                  Electron Builder en Windows y macOS.
+                  App nativa en Rust (Tauri v2) con ícono propio de Hilo, ligera y sin abrir el login de Google.
                 </p>
               </div>
               <div className="rounded-xl border border-white/10 bg-[#1E1F22] p-3">
@@ -874,7 +874,7 @@ export function ThemePickerModal({
                   <span>Android (.apk) e iOS (.zip)</span>
                 </div>
                 <p className="mt-1 text-[11px] text-[#949BA4]">
-                  Capacitor nativo para móvil.
+                  Capacitor nativo para móvil. Usa "Configurar servidor" dentro de la app con tu URL pública de Hilo.
                 </p>
               </div>
             </div>

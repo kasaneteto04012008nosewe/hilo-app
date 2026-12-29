@@ -3,16 +3,6 @@
   "appName": "Hilo",
   "webDir": "dist",
   "server": {
-    "url": "https://ais-dev-bicwppwnvp56rs7leukdh4-190003467244.us-west1.run.app",
-    "cleartext": false,
-    "androidScheme": "https",
-    "allowNavigation": [
-      "ais-dev-bicwppwnvp56rs7leukdh4-190003467244.us-west1.run.app",
-      "ais-pre-bicwppwnvp56rs7leukdh4-190003467244.us-west1.run.app",
-      "*.firebaseapp.com",
-      "accounts.google.com",
-      "github.com",
-      "discord.com"
-    ]
+    "androidScheme": "https"
   }
 }

@@ -1,6 +1,57 @@
 import { getFirebaseIdToken } from './firebase.ts';
 import type { WsServerEvent } from './types.ts';
 
+const SERVER_URL_STORAGE_KEY = 'hilo_server_url';
+
+export function isNativeApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    '__TAURI_INTERNALS__' in window ||
+    '__TAURI__' in window ||
+    window.location.protocol === 'tauri:' ||
+    window.location.hostname === 'tauri.localhost' ||
+    window.location.protocol === 'file:' ||
+    window.location.protocol === 'capacitor:' ||
+    window.location.protocol === 'ionic:'
+  );
+}
+
+export function getConfiguredServerUrl(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const stored = window.localStorage.getItem(SERVER_URL_STORAGE_KEY)?.trim() || '';
+    if (stored) return stored.replace(/\/+$/, '');
+  } catch {
+    // Ignore storage errors
+  }
+  const envBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || '';
+  return envBase.replace(/\/+$/, '');
+}
+
+export function setConfiguredServerUrl(rawUrl: string): string {
+  const cleaned = rawUrl.trim().replace(/\/+$/, '');
+  if (typeof window !== 'undefined') {
+    try {
+      if (cleaned) {
+        window.localStorage.setItem(SERVER_URL_STORAGE_KEY, cleaned);
+      } else {
+        window.localStorage.removeItem(SERVER_URL_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return cleaned;
+}
+
+export function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  if (!isNativeApp()) return path;
+  const base = getConfiguredServerUrl();
+  if (!base) return path;
+  return `${base}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -13,6 +64,15 @@ export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
+  const native = isNativeApp();
+  const base = native ? getConfiguredServerUrl() : '';
+  if (native && !base) {
+    throw new ApiError(
+      'Configura la URL pública de tu servidor de Hilo en el botón "Configurar servidor" para iniciar sesión.',
+      0,
+    );
+  }
+
   const headers = new Headers(options.headers);
   headers.set('X-Requested-With', 'HiloApp');
 
@@ -29,20 +89,15 @@ export async function apiFetch<T = unknown>(
 
   let response: Response;
   try {
-    response = await fetch(path, {
+    response = await fetch(resolveApiUrl(path), {
       ...options,
       headers,
       credentials: 'include',
     });
   } catch (err) {
-    const isLocalBundle =
-      typeof window !== 'undefined' &&
-      (window.location.protocol === 'file:' ||
-        window.location.protocol === 'capacitor:' ||
-        window.location.protocol === 'ionic:');
-    if (isLocalBundle) {
+    if (native) {
       throw new ApiError(
-        'Esta versión compilada no está conectada al servidor de Hilo. Vuelve a publicar y compilar desde Hilo o usa la versión web.',
+        'No se pudo conectar con el servidor de Hilo configurado. Verifica la URL y que el servidor esté encendido y sea público.',
         0,
       );
     }
@@ -88,7 +143,7 @@ export async function uploadMediaFile(file: File): Promise<UploadedMedia> {
     headers.set('Authorization', `Bearer ${firebaseToken}`);
   }
 
-  const response = await fetch('/api/uploads', {
+  const response = await fetch(resolveApiUrl('/api/uploads'), {
     method: 'POST',
     headers,
     credentials: 'include',
@@ -117,6 +172,10 @@ export function subscribeRealtimeStream(
 
   async function run() {
     while (!stopped) {
+      if (isNativeApp() && !getConfiguredServerUrl()) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2500));
+        continue;
+      }
       controller = new AbortController();
       try {
         const headers = new Headers();
@@ -127,7 +186,7 @@ export function subscribeRealtimeStream(
           headers.set('Authorization', `Bearer ${firebaseToken}`);
         }
 
-        const resp = await fetch('/api/events', {
+        const resp = await fetch(resolveApiUrl('/api/events'), {
           method: 'GET',
           headers,
           credentials: 'include',

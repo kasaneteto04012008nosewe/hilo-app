@@ -4,7 +4,6 @@
   "version": "1.0.0",
   "description": "Hilo — Chat con amigos, servidores, voz, video y bots",
   "author": "Hilo",
-  "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
