@@ -102,6 +102,7 @@ export function ThemePickerModal({
   const [ghConnecting, setGhConnecting] = useState(false);
   const [ghError, setGhError] = useState<string | null>(null);
   const [repoName, setRepoName] = useState('hilo-app');
+  const [publicServerUrl, setPublicServerUrl] = useState('https://fkjdfiodfgjkdfg.ai.studio');
   const [isPrivate, setIsPrivate] = useState(true);
   const [publishing, setPublishing] = useState(false);
   const [publishResult, setPublishResult] = useState<{
@@ -354,18 +355,18 @@ export function ThemePickerModal({
   async function handleConnectGithub() {
     setGhError(null);
     setGhConnecting(true);
+    const popup = window.open('about:blank', 'hilo_github_oauth', 'width=600,height=720');
     try {
       const resp = await fetch('/api/github/auth/url', { credentials: 'include' });
       const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
       if (!resp.ok || !data.url) {
         throw new Error(data.error || 'No se pudo iniciar la conexión con GitHub.');
       }
-      const popup = window.open(data.url, 'hilo_github_oauth', 'width=600,height=720');
-      if (!popup) {
-        setGhConnecting(false);
-        setGhError('Permite ventanas emergentes (popups) para conectar con GitHub.');
+      if (!popup || popup.closed) {
+        window.location.href = data.url;
         return;
       }
+      popup.location.href = data.url;
       popupRef.current = popup;
       stopPolling();
       pollTimerRef.current = window.setInterval(async () => {
@@ -376,6 +377,9 @@ export function ThemePickerModal({
         await refreshGhStatus();
       }, 500);
     } catch (err) {
+      if (popup && !popup.closed) {
+        popup.close();
+      }
       setGhConnecting(false);
       setGhError(err instanceof Error ? err.message : 'Error de conexión.');
     }
@@ -397,7 +401,11 @@ export function ThemePickerModal({
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ repoName: repoName.trim() || 'hilo-app', isPrivate }),
+        body: JSON.stringify({
+          repoName: repoName.trim() || 'hilo-app',
+          isPrivate,
+          publicServerUrl: publicServerUrl.trim(),
+        }),
       });
       const data = (await resp.json().catch(() => ({}))) as {
         repoUrl?: string;
@@ -934,6 +942,19 @@ export function ThemePickerModal({
                       />
                       <span>Privado</span>
                     </label>
+                  </div>
+
+                  <div className="space-y-1">
+                    <input
+                      type="url"
+                      value={publicServerUrl}
+                      onChange={(e) => setPublicServerUrl(e.target.value)}
+                      placeholder="Enlace público gratis de Hilo (opcional, ej: https://hilo-xxx.run.app)"
+                      className="h-9 w-full rounded-lg bg-[#2B2D31] px-3 text-xs text-white placeholder:text-[#8E9297] focus:outline-none focus:ring-2 focus:ring-[#14B8A6]"
+                    />
+                    <p className="text-[11px] text-[#949BA4]">
+                      Si ya publicaste Hilo gratis (botón Publish en AI Studio), pega aquí el enlace para que el .exe y el .apk ya vengan conectados.
+                    </p>
                   </div>
 
                   <button

@@ -4,10 +4,15 @@ import {
   apiFetch,
   ApiError,
   getConfiguredServerUrl,
+  hasBundledServerUrl,
   isNativeApp,
   setConfiguredServerUrl,
 } from '../lib/api.ts';
-import { signInWithGooglePopup } from '../lib/firebase.ts';
+import {
+  getGoogleRedirectResult,
+  signInWithGooglePopup,
+  signInWithGoogleRedirect,
+} from '../lib/firebase.ts';
 import type { AppConfig, UserProfile } from '../lib/types.ts';
 import { Avatar } from './Avatar.tsx';
 
@@ -100,8 +105,9 @@ export function AuthView({ config, onAuthenticated }: AuthViewProps) {
   const anyOAuthLoading = oauthProviderLoading !== null;
 
   const nativeApp = isNativeApp();
+  const bundledServer = hasBundledServerUrl();
   const [serverPanelOpen, setServerPanelOpen] = useState(
-    nativeApp && !getConfiguredServerUrl(),
+    nativeApp && !bundledServer && !getConfiguredServerUrl(),
   );
   const [serverUrlInput, setServerUrlInput] = useState(() => getConfiguredServerUrl());
 
@@ -184,6 +190,37 @@ export function AuthView({ config, onAuthenticated }: AuthViewProps) {
     };
   }, [onAuthenticated]);
 
+  useEffect(() => {
+    let active = true;
+    void getGoogleRedirectResult()
+      .then(async (cred) => {
+        if (!active || !cred?.user) return;
+        setOauthProviderLoading('google');
+        const idToken = await cred.user.getIdToken();
+        const res = await apiFetch<{ user: UserProfile }>('/api/auth/google', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        if (active) onAuthenticated(res.user);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const code = (err as { code?: string })?.code;
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          return;
+        }
+        if (err instanceof Error && err.message) {
+          setError(err.message);
+        }
+      })
+      .finally(() => {
+        if (active) setOauthProviderLoading(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [onAuthenticated]);
+
   async function handleGoogleSignIn() {
     setError(null);
     setInfo(null);
@@ -200,6 +237,19 @@ export function AuthView({ config, onAuthenticated }: AuthViewProps) {
       const code = (err as { code?: string })?.code;
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         return;
+      }
+      if (code === 'auth/popup-blocked') {
+        try {
+          await signInWithGoogleRedirect();
+          return;
+        } catch (redirectErr) {
+          setError(
+            redirectErr instanceof Error
+              ? redirectErr.message
+              : 'Tu navegador bloqueó la ventana de Google. Permite popups o abre Hilo en el navegador.',
+          );
+          return;
+        }
       }
       if (code === 'auth/unauthorized-domain') {
         const originLabel =
@@ -245,21 +295,23 @@ export function AuthView({ config, onAuthenticated }: AuthViewProps) {
       return;
     }
 
+    // Open blank popup synchronously during user click so browsers don't block it
+    const popup = window.open(
+      'about:blank',
+      `hilo-${provider}-oauth`,
+      'width=520,height=680,menubar=no,toolbar=no,status=no',
+    );
     setOauthProviderLoading(provider);
     try {
       const res = await apiFetch<{ url: string }>(
         `/api/auth/oauth/${provider}/url`,
       );
-      const popup = window.open(
-        res.url,
-        `hilo-${provider}-oauth`,
-        'width=520,height=680,menubar=no,toolbar=no,status=no',
-      );
-      if (!popup) {
-        setOauthProviderLoading(null);
-        setError('Tu navegador bloqueó la ventana emergente. Permite popups para continuar.');
+      if (!popup || popup.closed) {
+        // Fallback to same-window navigation when WebView/browser blocks all popups
+        window.location.href = res.url;
         return;
       }
+      popup.location.href = res.url;
       popupRef.current = popup;
       if (pollTimerRef.current !== null) {
         window.clearInterval(pollTimerRef.current);
@@ -280,6 +332,9 @@ export function AuthView({ config, onAuthenticated }: AuthViewProps) {
         }
       }, 500);
     } catch (err) {
+      if (popup && !popup.closed) {
+        popup.close();
+      }
       setOauthProviderLoading(null);
       setError(
         err instanceof Error
@@ -718,15 +773,15 @@ export function AuthView({ config, onAuthenticated }: AuthViewProps) {
                   <div className="h-px flex-1 bg-[#E5E7EB]" />
                 </div>
 
-                {nativeApp && (
+                {nativeApp && !bundledServer && (
                   <div className="mb-4 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2 text-xs text-[#374151]">
                         <Server className="h-3.5 w-3.5 shrink-0 text-[#0F766E]" />
                         <span className="truncate font-medium">
                           {getConfiguredServerUrl()
-                            ? `Servidor: ${getConfiguredServerUrl()}`
-                            : 'Sin servidor configurado'}
+                            ? `Conectado a: ${getConfiguredServerUrl()}`
+                            : 'Falta el enlace de Hilo publicado (gratis)'}
                         </span>
                       </div>
                       <button
@@ -734,7 +789,7 @@ export function AuthView({ config, onAuthenticated }: AuthViewProps) {
                         onClick={() => setServerPanelOpen((prev) => !prev)}
                         className="shrink-0 text-xs font-semibold text-[#0F766E] hover:text-[#115E59]"
                       >
-                        {serverPanelOpen ? 'Cerrar' : 'Configurar servidor'}
+                        {serverPanelOpen ? 'Cerrar' : 'Cambiar enlace'}
                       </button>
                     </div>
                     {serverPanelOpen && (
@@ -743,12 +798,12 @@ export function AuthView({ config, onAuthenticated }: AuthViewProps) {
                           type="url"
                           value={serverUrlInput}
                           onChange={(e) => setServerUrlInput(e.target.value)}
-                          placeholder="https://tu-servidor-publico-de-hilo.com"
+                          placeholder="https://tu-enlace-publicado.run.app"
                           className="h-9 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20"
                         />
                         <div className="flex items-center justify-between gap-2">
                           <p className="text-[11px] leading-snug text-[#6B7280]">
-                            Usa una URL pública de Hilo (sin login de Google de AI Studio).
+                            No necesitas pagar nada: publica Hilo gratis con <strong>Publish</strong> en AI Studio y pega aquí ese enlace.
                           </p>
                           <button
                             type="submit"

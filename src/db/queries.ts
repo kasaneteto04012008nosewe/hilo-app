@@ -19,6 +19,7 @@ import {
   conversations,
   customEmojis,
   favoriteGifs,
+  gifCatalog,
   messageReactions,
   messages,
   serverMembers,
@@ -28,6 +29,12 @@ import {
   verificationCodes,
 } from './schema.ts';
 import { computeCustomEmojiShortcodes } from '../lib/emojiShortcodes.ts';
+import {
+  LOCAL_GIF_CATALOG,
+  normalizeGifSearchText,
+  scoreGifTextMatch,
+  searchBuiltInLocalCatalog,
+} from '../lib/localGifCatalog.ts';
 import {
   OTP_TTL_MS,
   SESSION_TTL_MS,
@@ -900,6 +907,313 @@ export async function toggleFavoriteGif(params: {
   } catch (error) {
     console.error('Database toggleFavoriteGif failed:', error);
     throw new Error('No se pudo actualizar favoritos.', { cause: error });
+  }
+}
+
+const GIF_STOP_TOKENS = new Set([
+  'gif',
+  'webp',
+  'http',
+  'https',
+  'api',
+  'uploads',
+  'media',
+  'static',
+  'www',
+  'com',
+  'net',
+  'org',
+  'klipy',
+  'giphy',
+  'tenor',
+  'cdn',
+  'image',
+  'images',
+]);
+
+function extractUrlKeywords(rawUrl: string): string {
+  const withoutQuery = rawUrl.split('?')[0]?.split('#')[0] || '';
+  const tail = withoutQuery.split('/').slice(-2).join(' ');
+  return normalizeGifSearchText(tail)
+    .split(' ')
+    .filter(
+      (tok) =>
+        tok.length >= 2 &&
+        !GIF_STOP_TOKENS.has(tok) &&
+        !/^[0-9a-f]{12,}$/.test(tok),
+    )
+    .join(' ');
+}
+
+export async function indexGifCatalogItems(params: {
+  provider: string;
+  query: string;
+  items: Array<{ url: string; previewUrl?: string; title?: string }>;
+}): Promise<void> {
+  if (params.items.length === 0) return;
+  const queryTag = normalizeGifSearchText(params.query);
+  try {
+    for (const item of params.items.slice(0, 12)) {
+      if (!item.url || !item.url.startsWith('https://')) continue;
+      const title = (item.title || 'GIF').slice(0, 80);
+      const urlKeys = extractUrlKeywords(item.url);
+      const hasDescriptiveMetadata =
+        (normalizeGifSearchText(title) && normalizeGifSearchText(title) !== 'gif') ||
+        urlKeys.split(' ').filter(Boolean).length >= 2;
+      const matchesQuery =
+        !queryTag ||
+        !hasDescriptiveMetadata ||
+        scoreGifTextMatch(title, urlKeys, queryTag) > 0;
+
+      const tagSet = new Set(
+        [
+          matchesQuery ? queryTag : '',
+          normalizeGifSearchText(title),
+          urlKeys,
+        ]
+          .join(' ')
+          .split(' ')
+          .filter(Boolean),
+      );
+      const tagsStr = Array.from(tagSet).join(' ').slice(0, 240);
+
+      await db
+        .insert(gifCatalog)
+        .values({
+          url: item.url,
+          previewUrl: item.previewUrl || item.url,
+          title,
+          tags: tagsStr,
+          provider: params.provider.toLowerCase(),
+        })
+        .onConflictDoUpdate({
+          target: gifCatalog.url,
+          set:
+            queryTag && matchesQuery
+              ? {
+                  tags: sql`CASE WHEN position(${queryTag} in ${gifCatalog.tags}) > 0 THEN ${gifCatalog.tags} ELSE left(trim(${gifCatalog.tags} || ' ' || ${queryTag}), 240) END`,
+                }
+              : { title: sql`${gifCatalog.title}` },
+        });
+    }
+  } catch (error) {
+    // Non-fatal background indexing
+    console.warn('indexGifCatalogItems skipped:', error);
+  }
+}
+
+export async function searchLocalGifs(params: {
+  userId: number;
+  query: string;
+  limit?: number;
+  offset?: number;
+}): Promise<
+  Array<{
+    id: string;
+    url: string;
+    previewUrl: string;
+    title: string;
+    source: 'favorite' | 'chat' | 'catalog';
+  }>
+> {
+  const limit = Math.min(Math.max(params.limit ?? 48, 1), 80);
+  const offset = Math.max(params.offset ?? 0, 0);
+  const normQuery = normalizeGifSearchText(params.query);
+
+  try {
+    // 1. User's saved favorite GIFs
+    const favRows = await db
+      .select({
+        id: favoriteGifs.id,
+        url: favoriteGifs.url,
+        previewUrl: favoriteGifs.previewUrl,
+        title: favoriteGifs.title,
+        createdAt: favoriteGifs.createdAt,
+      })
+      .from(favoriteGifs)
+      .where(eq(favoriteGifs.userId, params.userId))
+      .orderBy(desc(favoriteGifs.createdAt))
+      .limit(200);
+
+    // 2. Conversations & server channels this user belongs to
+    const memberConvRows = await db
+      .select({ id: conversationMembers.conversationId })
+      .from(conversationMembers)
+      .where(eq(conversationMembers.userId, params.userId));
+    const dmConvRows = await db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(
+        or(
+          eq(conversations.userOneId, params.userId),
+          eq(conversations.userTwoId, params.userId),
+        ),
+      );
+    const convIds = Array.from(
+      new Set([...memberConvRows.map((r) => r.id), ...dmConvRows.map((r) => r.id)]),
+    );
+
+    const serverMemberRows = await db
+      .select({ serverId: serverMembers.serverId })
+      .from(serverMembers)
+      .where(eq(serverMembers.userId, params.userId));
+    const serverIds = serverMemberRows.map((r) => r.serverId);
+
+    let channelIds: number[] = [];
+    if (serverIds.length > 0) {
+      const chRows = await db
+        .select({ id: channels.id })
+        .from(channels)
+        .where(inArray(channels.serverId, serverIds));
+      channelIds = chRows.map((r) => r.id);
+    }
+
+    const scopeFilters = [];
+    if (convIds.length > 0) {
+      scopeFilters.push(inArray(messages.conversationId, convIds));
+    }
+    if (channelIds.length > 0) {
+      scopeFilters.push(inArray(messages.channelId, channelIds));
+    }
+    scopeFilters.push(eq(messages.senderId, params.userId));
+
+    const msgRows = await db
+      .select({
+        id: messages.id,
+        url: messages.attachmentUrl,
+        name: messages.attachmentName,
+        body: messages.body,
+        createdAt: messages.createdAt,
+      })
+      .from(messages)
+      .where(and(eq(messages.attachmentType, 'gif'), or(...scopeFilters)))
+      .orderBy(desc(messages.createdAt))
+      .limit(200);
+
+    // 3. Previously cached/harvested Klipy/external GIFs in DB
+    const dbCatalogRows = await db
+      .select({
+        id: gifCatalog.id,
+        url: gifCatalog.url,
+        previewUrl: gifCatalog.previewUrl,
+        title: gifCatalog.title,
+        tags: gifCatalog.tags,
+        createdAt: gifCatalog.createdAt,
+      })
+      .from(gifCatalog)
+      .orderBy(desc(gifCatalog.createdAt))
+      .limit(1500);
+
+    const byUrl = new Map<
+      string,
+      {
+        id: string;
+        url: string;
+        previewUrl: string;
+        title: string;
+        source: 'favorite' | 'chat' | 'catalog';
+        score: number;
+        orderTie: number;
+      }
+    >();
+
+    for (const r of favRows) {
+      const title = r.title || 'GIF';
+      const urlKeys = extractUrlKeywords(r.url);
+      const score = normQuery ? scoreGifTextMatch(title, urlKeys, normQuery) : 25;
+      if (score <= 0) continue;
+      byUrl.set(r.url, {
+        id: `fav:${r.id}`,
+        url: r.url,
+        previewUrl: r.previewUrl || r.url,
+        title,
+        source: 'favorite',
+        score: normQuery ? score + 20 : 25,
+        orderTie: r.createdAt.getTime(),
+      });
+    }
+
+    for (const r of msgRows) {
+      if (!r.url) continue;
+      const title = (r.name || r.body || 'GIF').slice(0, 80);
+      const extraTags = `${r.body || ''} ${extractUrlKeywords(r.url)}`;
+      const score = normQuery ? scoreGifTextMatch(title, extraTags, normQuery) : 15;
+      if (score <= 0) continue;
+      const existing = byUrl.get(r.url);
+      if (existing && existing.score >= score) continue;
+      byUrl.set(r.url, {
+        id: `msg:${r.id}`,
+        url: r.url,
+        previewUrl: r.url,
+        title,
+        source: existing?.source === 'favorite' ? 'favorite' : 'chat',
+        score: normQuery ? score + 10 : 15,
+        orderTie: r.createdAt.getTime(),
+      });
+    }
+
+    for (const r of dbCatalogRows) {
+      const score = normQuery ? scoreGifTextMatch(r.title, r.tags, normQuery) : 8;
+      if (score <= 0) continue;
+      const existing = byUrl.get(r.url);
+      if (existing && existing.score >= score) continue;
+      byUrl.set(r.url, {
+        id: `catdb:${r.id}`,
+        url: r.url,
+        previewUrl: r.previewUrl || r.url,
+        title: r.title,
+        source: existing?.source ?? 'catalog',
+        score,
+        orderTie: r.createdAt.getTime(),
+      });
+    }
+
+    // 4. Built-in verified catalog (works offline / out-of-the-box for any topic!)
+    const builtIn = normQuery
+      ? LOCAL_GIF_CATALOG
+      : searchBuiltInLocalCatalog('', offset + limit + 40, 0);
+    for (let idx = 0; idx < builtIn.length; idx += 1) {
+      const item = builtIn[idx]!;
+      const score = normQuery
+        ? scoreGifTextMatch(item.title, item.tags, normQuery)
+        : Math.max(2, 2000 - idx);
+      if (score <= 0) continue;
+      const existing = byUrl.get(item.url);
+      if (existing && existing.score >= score) continue;
+      byUrl.set(item.url, {
+        id: item.id,
+        url: item.url,
+        previewUrl: item.previewUrl,
+        title: item.title,
+        source: existing?.source ?? 'catalog',
+        score,
+        orderTie: 2000 - idx,
+      });
+    }
+
+    return Array.from(byUrl.values())
+      .sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return b.orderTie - a.orderTie;
+      })
+      .slice(offset, offset + limit)
+      .map(({ id, url, previewUrl, title, source }) => ({
+        id,
+        url,
+        previewUrl,
+        title,
+        source,
+      }));
+  } catch (error) {
+    console.error('Database searchLocalGifs failed:', error);
+    // Still return built-in catalog so search never breaks completely
+    return searchBuiltInLocalCatalog(params.query, limit, offset).map((item) => ({
+      id: item.id,
+      url: item.url,
+      previewUrl: item.previewUrl,
+      title: item.title,
+      source: 'catalog' as const,
+    }));
   }
 }
 

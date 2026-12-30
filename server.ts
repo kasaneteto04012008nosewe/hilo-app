@@ -76,6 +76,7 @@ import {
   getUserBySessionToken,
   getUserByUsername,
   getUsersByEmail,
+  indexGifCatalogItems,
   isUsernameAvailable,
   joinServerByInviteCode,
   listConversationsForUser,
@@ -84,6 +85,7 @@ import {
   listServersForUser,
   markConversationMessagesRead,
   removeMemberFromGroup,
+  searchLocalGifs,
   searchRealUsers,
   serializeUser,
   toggleFavoriteGif,
@@ -436,21 +438,89 @@ function detectGifProvider(): 'klipy' | 'giphy' | 'tenor' | null {
   return null;
 }
 
+const gifSearchCache = new Map<
+  string,
+  {
+    expiresAt: number;
+    payload: {
+      provider: string | null;
+      configured: boolean;
+      rateLimited?: boolean;
+      results: GifItem[];
+    };
+  }
+>();
+const GIF_CACHE_TTL_MS = 15 * 60 * 1000;
+
 async function searchExternalGifs(
   query: string,
-  limit = 24,
-): Promise<{ provider: string | null; configured: boolean; results: GifItem[] }> {
+  limit = 48,
+  customerId?: string,
+  page = 1,
+): Promise<{
+  provider: string | null;
+  configured: boolean;
+  rateLimited?: boolean;
+  results: GifItem[];
+}> {
+  const safePage = Math.max(page, 1);
+  const activeProvider = detectGifProvider();
+  const normalizedKey = `${activeProvider || 'none'}:${query.trim().toLowerCase()}:${limit}:p${safePage}`;
+  const cached = gifSearchCache.get(normalizedKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.payload;
+  }
+
   const klipyKey = process.env['KLIPY_API_KEY']?.trim();
   const giphyKey = process.env['GIPHY_API_KEY']?.trim();
   const tenorKey = process.env['TENOR_API_KEY']?.trim();
 
+  const saveAndReturn = (payload: {
+    provider: string | null;
+    configured: boolean;
+    rateLimited?: boolean;
+    results: GifItem[];
+  }) => {
+    if (payload.results.length > 0) {
+      if (gifSearchCache.size > 400) {
+        const oldestKey = gifSearchCache.keys().next().value;
+        if (oldestKey) gifSearchCache.delete(oldestKey);
+      }
+      gifSearchCache.set(normalizedKey, {
+        expiresAt: Date.now() + GIF_CACHE_TTL_MS,
+        payload,
+      });
+      if (payload.provider) {
+        void indexGifCatalogItems({
+          provider: payload.provider,
+          query,
+          items: payload.results,
+        });
+      }
+    }
+    return payload;
+  };
+
+  let hitRateLimit = false;
+
   if (klipyKey) {
     try {
+      const cust = encodeURIComponent(customerId || 'hilo_user');
+      const perPage = Math.min(Math.max(limit, 8), 50);
       const endpoint = query
-        ? `https://api.klipy.com/api/v1/${encodeURIComponent(klipyKey)}/gifs/search?q=${encodeURIComponent(query)}&per_page=${limit}&content_filter=medium`
-        : `https://api.klipy.com/api/v1/${encodeURIComponent(klipyKey)}/gifs/trending?per_page=${limit}&content_filter=medium`;
-      const resp = await fetch(endpoint);
-      if (resp.ok) {
+        ? `https://api.klipy.com/api/v1/${encodeURIComponent(klipyKey)}/gifs/search?q=${encodeURIComponent(query)}&page=${safePage}&per_page=${perPage}&customer_id=${cust}&locale=es_ES&content_filter=medium`
+        : `https://api.klipy.com/api/v1/${encodeURIComponent(klipyKey)}/gifs/trending?page=${safePage}&per_page=${perPage}&customer_id=${cust}&locale=es_ES&content_filter=medium`;
+      let resp = await fetch(endpoint);
+      if (resp.status === 400) {
+        // Retry without locale filter if region rejects locale formatting
+        const fallbackEndpoint = query
+          ? `https://api.klipy.com/api/v1/${encodeURIComponent(klipyKey)}/gifs/search?q=${encodeURIComponent(query)}&page=${safePage}&per_page=${perPage}&customer_id=${cust}&content_filter=medium`
+          : `https://api.klipy.com/api/v1/${encodeURIComponent(klipyKey)}/gifs/trending?page=${safePage}&per_page=${perPage}&customer_id=${cust}&content_filter=medium`;
+        resp = await fetch(fallbackEndpoint);
+      }
+      if (resp.status === 429 || resp.status === 402 || resp.status === 403) {
+        hitRateLimit = true;
+      } else if (resp.ok) {
         const json = (await resp.json()) as {
           data?: {
             data?: Array<{
@@ -460,6 +530,7 @@ async function searchExternalGifs(
                 hd?: { gif?: { url?: string } };
                 sm?: { gif?: { url?: string } };
                 md?: { gif?: { url?: string } };
+                xs?: { gif?: { url?: string } };
               };
             }>;
           };
@@ -471,9 +542,13 @@ async function searchExternalGifs(
               item.file?.md?.gif?.url ||
               item.file?.hd?.gif?.url ||
               item.file?.sm?.gif?.url ||
+              item.file?.xs?.gif?.url ||
               '';
             const previewUrl =
-              item.file?.sm?.gif?.url || item.file?.md?.gif?.url || url;
+              item.file?.sm?.gif?.url ||
+              item.file?.xs?.gif?.url ||
+              item.file?.md?.gif?.url ||
+              url;
             return {
               id: String(item.id ?? url),
               url,
@@ -482,7 +557,11 @@ async function searchExternalGifs(
             };
           })
           .filter((g) => g.url.startsWith('https://'));
-        return { provider: 'KLIPY', configured: true, results };
+        if (results.length > 0) {
+          return saveAndReturn({ provider: 'KLIPY', configured: true, results });
+        }
+      } else {
+        console.warn(`KLIPY API responded HTTP ${resp.status} for query="${query}"`);
       }
     } catch (error) {
       console.error('KLIPY search failed:', error);
@@ -495,7 +574,9 @@ async function searchExternalGifs(
         ? `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(giphyKey)}&q=${encodeURIComponent(query)}&limit=${limit}&rating=pg-13`
         : `https://api.giphy.com/v1/gifs/trending?api_key=${encodeURIComponent(giphyKey)}&limit=${limit}&rating=pg-13`;
       const resp = await fetch(endpoint);
-      if (resp.ok) {
+      if (resp.status === 429) {
+        hitRateLimit = true;
+      } else if (resp.ok) {
         const json = (await resp.json()) as {
           data?: Array<{
             id: string;
@@ -521,7 +602,7 @@ async function searchExternalGifs(
             title: item.title || 'GIF',
           }))
           .filter((g) => g.url.startsWith('https://'));
-        return { provider: 'GIPHY', configured: true, results };
+        return saveAndReturn({ provider: 'GIPHY', configured: true, results });
       }
     } catch (error) {
       console.error('GIPHY search failed:', error);
@@ -534,7 +615,9 @@ async function searchExternalGifs(
         ? `https://tenor.googleapis.com/v2/search?key=${encodeURIComponent(tenorKey)}&q=${encodeURIComponent(query)}&limit=${limit}&media_filter=gif,tinygif`
         : `https://tenor.googleapis.com/v2/featured?key=${encodeURIComponent(tenorKey)}&limit=${limit}&media_filter=gif,tinygif`;
       const resp = await fetch(endpoint);
-      if (resp.ok) {
+      if (resp.status === 429) {
+        hitRateLimit = true;
+      } else if (resp.ok) {
         const json = (await resp.json()) as {
           results?: Array<{
             id: string;
@@ -556,14 +639,85 @@ async function searchExternalGifs(
             title: item.content_description || 'GIF',
           }))
           .filter((g) => g.url.startsWith('https://'));
-        return { provider: 'Tenor', configured: true, results };
+        return saveAndReturn({ provider: 'Tenor', configured: true, results });
       }
     } catch (error) {
       console.error('Tenor search failed:', error);
     }
   }
 
-  return { provider: null, configured: false, results: [] };
+  return {
+    provider: activeProvider ? activeProvider.toUpperCase() : null,
+    configured: Boolean(activeProvider),
+    rateLimited: hitRateLimit,
+    results: [],
+  };
+}
+
+const publicBackupCache = new Map<string, { expiresAt: number; results: GifItem[] }>();
+
+async function searchPublicTenorBackup(query: string, limit = 36): Promise<GifItem[]> {
+  const cleaned = query.trim().toLowerCase();
+  if (!cleaned) return [];
+  const cached = publicBackupCache.get(cleaned);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.results.slice(0, limit);
+  }
+  const slug = cleaned
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (!slug) return [];
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    const resp = await fetch(`https://tenor.com/search/${encodeURIComponent(slug)}-gifs`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!resp.ok) return [];
+    const html = await resp.text();
+    const regex = /https:\/\/media\.tenor\.com\/([A-Za-z0-9_-]+AAAAM)\/([A-Za-z0-9_-]+)\.gif/g;
+    const seen = new Set<string>();
+    const results: GifItem[] = [];
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(html)) !== null) {
+      const url = match[0];
+      const slugPart = (match[2] || '').replace(/-/g, ' ').trim();
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      results.push({
+        id: `tpub:${match[1]}`,
+        url,
+        previewUrl: url,
+        title: slugPart || cleaned,
+      });
+      if (results.length >= limit) break;
+    }
+    if (results.length > 0) {
+      if (publicBackupCache.size > 200) {
+        const firstKey = publicBackupCache.keys().next().value;
+        if (firstKey) publicBackupCache.delete(firstKey);
+      }
+      publicBackupCache.set(cleaned, {
+        expiresAt: Date.now() + 30 * 60 * 1000,
+        results,
+      });
+      void indexGifCatalogItems({
+        provider: 'tenor-local-cache',
+        query: cleaned,
+        items: results,
+      });
+    }
+    return results;
+  } catch {
+    return [];
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1371,12 +1525,19 @@ async function startServer() {
     const repoName =
       typeof req.body?.repoName === 'string' ? req.body.repoName.trim() : 'hilo-app';
     const isPrivate = Boolean(req.body?.isPrivate);
+    const rawServerUrl =
+      typeof req.body?.publicServerUrl === 'string'
+        ? req.body.publicServerUrl.trim().replace(/\/+$/, '')
+        : '';
+    const publicServerUrl =
+      rawServerUrl && /^https?:\/\//i.test(rawServerUrl) ? rawServerUrl : undefined;
     try {
       const result = await publishProjectToGithub({
         accessToken: session.accessToken,
         login: session.login,
         repoName,
         isPrivate,
+        publicServerUrl,
         rootDir: __dirname,
       });
       res.status(result.updated ? 200 : 201).json(result);
@@ -1913,10 +2074,132 @@ async function startServer() {
   });
 
   // GIF Search & Favorites
-  app.get('/api/gifs', requireAuth, async (req, res) => {
+  app.get('/api/gifs', requireAuth, async (req: AuthRequest, res) => {
     const q = typeof req.query['q'] === 'string' ? req.query['q'].trim().slice(0, 80) : '';
-    const data = await searchExternalGifs(q, 24);
-    res.json(data);
+    const modeRaw = typeof req.query['mode'] === 'string' ? req.query['mode'] : 'auto';
+    const mode = modeRaw === 'local' || modeRaw === 'klipy' ? modeRaw : 'auto';
+    const simulateLimit = req.query['simulateLimit'] === '1';
+    const pageRaw = typeof req.query['page'] === 'string' ? Number.parseInt(req.query['page'], 10) : 1;
+    const page = Number.isFinite(pageRaw) && pageRaw >= 1 && pageRaw <= 25 ? pageRaw : 1;
+    const pageSize = 48;
+    const offset = (page - 1) * pageSize;
+
+    if (mode === 'local') {
+      const raw = await searchLocalGifs({
+        userId: req.currentUser!.id,
+        query: q,
+        limit: pageSize + 1,
+        offset,
+      });
+      const hasMore = raw.length > pageSize;
+      res.json({
+        provider: 'Local',
+        source: 'local',
+        fallbackUsed: false,
+        configured: true,
+        hasMore,
+        results: hasMore ? raw.slice(0, pageSize) : raw,
+      });
+      return;
+    }
+
+    const external = simulateLimit
+      ? {
+          provider: detectGifProvider()?.toUpperCase() || 'KLIPY',
+          configured: true,
+          rateLimited: true,
+          results: [] as GifItem[],
+        }
+      : await searchExternalGifs(q, pageSize, `u_${req.currentUser!.id}`, page);
+
+    if (external.results.length > 0) {
+      let combinedResults = external.results;
+      if (mode === 'auto' && page === 1 && external.results.length < 12) {
+        const extraLocal = await searchLocalGifs({
+          userId: req.currentUser!.id,
+          query: q,
+          limit: pageSize,
+          offset: 0,
+        });
+        const seen = new Set(external.results.map((r) => r.url));
+        const padded = extraLocal
+          .filter((item) => !seen.has(item.url))
+          .map(({ id, url, previewUrl, title }) => ({ id, url, previewUrl, title }));
+        combinedResults = [...external.results, ...padded].slice(0, pageSize);
+      }
+      res.json({
+        provider: external.provider,
+        source: 'external',
+        fallbackUsed: false,
+        configured: true,
+        hasMore: external.results.length >= 24,
+        results: combinedResults,
+      });
+      return;
+    }
+
+    if (mode === 'klipy') {
+      res.json({
+        provider: external.provider,
+        source: 'external',
+        fallbackUsed: false,
+        rateLimited: Boolean(external.rateLimited),
+        configured: external.configured,
+        hasMore: false,
+        results: [],
+      });
+      return;
+    }
+
+    // Automatic transparent failover to local catalog (+ zero-key web expansion when needed)
+    const rawLocal = await searchLocalGifs({
+      userId: req.currentUser!.id,
+      query: q,
+      limit: pageSize + 1,
+      offset,
+    });
+    let hasMore = rawLocal.length > pageSize;
+    let localFallback: Array<{ id: string; url: string; previewUrl: string; title: string }> =
+      hasMore ? rawLocal.slice(0, pageSize) : rawLocal;
+
+    if (!simulateLimit && page === 1 && q && localFallback.length < 12) {
+      const webExtra = await searchPublicTenorBackup(q, 36);
+      if (webExtra.length > 0) {
+        const seen = new Set(localFallback.map((x) => x.url));
+        const fresh = webExtra.filter((x) => !seen.has(x.url));
+        localFallback = [...localFallback, ...fresh].slice(0, pageSize);
+      }
+    }
+
+    res.json({
+      provider: 'Local',
+      source: 'local',
+      fallbackUsed: true,
+      fallbackReason: simulateLimit
+        ? 'simulated'
+        : external.rateLimited
+          ? 'rate_limit'
+          : external.configured
+            ? 'unavailable'
+            : 'unconfigured',
+      configured: true,
+      hasMore,
+      results: localFallback,
+    });
+  });
+
+  app.get('/api/gifs/local', requireAuth, async (req: AuthRequest, res) => {
+    const q = typeof req.query['q'] === 'string' ? req.query['q'].trim().slice(0, 80) : '';
+    try {
+      const results = await searchLocalGifs({
+        userId: req.currentUser!.id,
+        query: q,
+        limit: 40,
+      });
+      res.json({ results });
+    } catch {
+      res.status(500).json({ error: 'No se pudo buscar en tus GIFs locales.' });
+    }
   });
 
   app.get('/api/gifs/favorites', requireAuth, async (req: AuthRequest, res) => {

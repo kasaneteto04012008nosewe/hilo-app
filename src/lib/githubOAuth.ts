@@ -376,6 +376,7 @@ export async function publishProjectToGithub(params: {
   login: string;
   repoName: string;
   isPrivate: boolean;
+  publicServerUrl?: string;
   rootDir: string;
 }): Promise<{
   repoUrl: string;
@@ -485,6 +486,24 @@ export async function publishProjectToGithub(params: {
 
   // 2. Collect workspace files & upload blobs
   const files = collectProjectFiles(params.rootDir);
+  const cleanServerUrl = (params.publicServerUrl || '').trim().replace(/\/+$/, '');
+  if (cleanServerUrl && /^https?:\/\//i.test(cleanServerUrl)) {
+    const endpointContent = `${JSON.stringify({ serverUrl: cleanServerUrl }, null, 2)}\n`;
+    const existingIdx = files.findIndex((f) => f.path === 'src/lib/app-endpoint.json');
+    if (existingIdx >= 0) {
+      files[existingIdx] = {
+        path: 'src/lib/app-endpoint.json',
+        content: endpointContent,
+        isBinary: false,
+      };
+    } else {
+      files.push({
+        path: 'src/lib/app-endpoint.json',
+        content: endpointContent,
+        isBinary: false,
+      });
+    }
+  }
   const treeItems: Array<{ path: string; mode: '100644'; type: 'blob'; sha: string }> = [];
 
   for (let i = 0; i < files.length; i += 6) {

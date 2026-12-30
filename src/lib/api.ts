@@ -1,3 +1,4 @@
+import appEndpoint from './app-endpoint.json';
 import { getFirebaseIdToken } from './firebase.ts';
 import type { WsServerEvent } from './types.ts';
 
@@ -16,16 +17,27 @@ export function isNativeApp(): boolean {
   );
 }
 
+function getBundledServerUrl(): string {
+  const envBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || '';
+  if (envBase) return envBase.replace(/\/+$/, '');
+  return (appEndpoint?.serverUrl || '').trim().replace(/\/+$/, '');
+}
+
+export function hasBundledServerUrl(): boolean {
+  return Boolean(getBundledServerUrl());
+}
+
 export function getConfiguredServerUrl(): string {
   if (typeof window === 'undefined') return '';
+  const bundled = getBundledServerUrl();
+  if (bundled) return bundled;
   try {
     const stored = window.localStorage.getItem(SERVER_URL_STORAGE_KEY)?.trim() || '';
     if (stored) return stored.replace(/\/+$/, '');
   } catch {
     // Ignore storage errors
   }
-  const envBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || '';
-  return envBase.replace(/\/+$/, '');
+  return '';
 }
 
 export function setConfiguredServerUrl(rawUrl: string): string {
@@ -68,7 +80,7 @@ export async function apiFetch<T = unknown>(
   const base = native ? getConfiguredServerUrl() : '';
   if (native && !base) {
     throw new ApiError(
-      'Configura la URL pública de tu servidor de Hilo en el botón "Configurar servidor" para iniciar sesión.',
+      'Pega arriba el enlace público gratis de Hilo (el que te da al publicar la app) para iniciar sesión.',
       0,
     );
   }

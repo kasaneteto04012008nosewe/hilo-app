@@ -499,3 +499,12 @@ export const mediaFiles = pgTable('media_files', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const gifCatalog = pgTable('gif_catalog', {
+  id: serial('id').primaryKey(),
+  url: text('url').notNull().unique(),
+  previewUrl: text('preview_url'),
+  title: text('title').notNull().default('GIF'),
+  tags: text('tags').notNull().default(''),
+  provider: text('provider').notNull().default('klipy'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});

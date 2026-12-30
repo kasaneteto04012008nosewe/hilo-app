@@ -3,6 +3,7 @@
   "appId": "1:525036810117:web:168f50f3cc13aa05435eec",
   "apiKey": "AIzaSyA5atSd3oiO8k4zB2s5mBjsT7Mcqiu3mhk",
   "authDomain": "friendly-wording-fj1d7.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-hilo-d79efe4d-323e-4a39-acdf-8b819089b0c3",
   "storageBucket": "friendly-wording-fj1d7.firebasestorage.app",
   "messagingSenderId": "525036810117",
   "measurementId": "",

@@ -2,7 +2,9 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   getAuth,
+  getRedirectResult,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -14,6 +16,14 @@ googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 
 export async function signInWithGooglePopup() {
   return signInWithPopup(auth, googleAuthProvider);
+}
+
+export async function signInWithGoogleRedirect() {
+  return signInWithRedirect(auth, googleAuthProvider);
+}
+
+export async function getGoogleRedirectResult() {
+  return getRedirectResult(auth);
 }
 
 export async function signOutFirebase() {
